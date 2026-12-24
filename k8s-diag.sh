@@ -823,7 +823,7 @@ _is_severe_log() {
         if [[ "$lvl" =~ ^(debug|info|trace)$ ]]; then return 1; fi
         return 0
     fi
-    if echo "$line" | grep -qwiE 'DEBUG|DBG|INFO|INF|TRACE|TRC'; then
+    if grep -qwiE 'DEBUG|DBG|INFO|INF|TRACE|TRC' <<< "$line"; then
         return 1
     fi
 
@@ -1249,8 +1249,7 @@ check_namespace() {
 
     local _cm_names
     _cm_names=$(kubectl get cm -n "$NS" -o name 2>/dev/null || true)
-    if printf '%s\n' "$_cm_names" \
-        | grep -qE '/evo\.|/platform-release-info|/space-controller-extravars|/space-manager-extravars'; then
+    if grep -qE '/evo\.|/platform-release-info|/space-controller-extravars|/space-manager-extravars' <<< "$_cm_names"; then
         IS_EVO_NS=1
     fi
 }
@@ -1273,7 +1272,7 @@ check_release_info() {
         out=$(timeout "${EVOCTL_TIMEOUT}s" "$EVOCTL_BIN" instance info -n "$NS" 2>&1 || true)
         
         # Проверяем, что это валидный вывод (первая строка содержит "R-Vision EVO Platform")
-        if printf '%s\n' "$out" | head -1 | grep -q 'R-Vision EVO Platform'; then
+        if grep -q 'R-Vision EVO Platform' <<< "$out"; then
             _product=$(printf '%s\n' "$out" | head -1 | sed -E "s/ in namespace '.*'$//")
             _ver=$(printf '%s\n' "$out" | grep -E '^Version:' | sed 's/^Version:[[:space:]]*//')
             _iface=$(printf '%s\n' "$out" | grep -E '^Interface:' | sed 's/^Interface:[[:space:]]*//')
@@ -1446,7 +1445,7 @@ check_context() {
 
     if [[ -n "$nats_space_cfg" && -n "$sm_extravars" ]]; then
         local has_tls=0
-        printf '%s' "$nats_space_cfg" | grep -qE 'tls[[:space:]]*\{' && has_tls=1
+        grep -qE 'tls[[:space:]]*\{' <<< "$nats_space_cfg" && has_tls=1
 
         if (( has_tls )) && [[ "$sm_extravars" != "true" ]]; then
             warn "mTLS MISMATCH: nats-space-config has 'tls {}' for leaf-nodes, but NATS_CONFIGURATOR_USE_LEAF_TLS_FOR_SPACES is '$sm_extravars'"
@@ -1544,7 +1543,7 @@ _collect_etcd_info() {
         h=$(env "${_noproxy_env[@]}" \
             timeout 5s etcdctl --endpoints="$_endpoint" "${cert_args[@]}" \
             endpoint health 2>&1 || true)
-        echo "$h" | grep -q "is healthy" && ETCD_HEALTH_OK=1
+        grep -q "is healthy" <<< "$h" && ETCD_HEALTH_OK=1
     fi
 
     # 2b) curl-fallback через gRPC-gateway (работает даже если etcdctl сломан/нет)
@@ -1591,7 +1590,7 @@ _collect_etcd_info() {
 
     # Парсинг member_table: два формата — etcdctl -w table (|) и curl (TAB)
     if [[ -n "$member_table" ]]; then
-        if printf '%s\n' "$member_table" | head -1 | grep -qE '^[+|│]'; then
+        if grep -qE '^[+|│]' <<< "$member_table"; then
             # etcdctl -w table
             while IFS='|' read -r _ _id status name _peer client _rest; do
                 name=$(printf '%s' "$name"   | xargs)
@@ -1731,7 +1730,7 @@ _collect_external_infra_nodes() {
                     ip=$(getent ahosts "$name" 2>/dev/null | awk 'NR==1{print $1}')
                     [[ -z "$ip" ]] && continue
                     
-                    if ! echo "$k8s_ips" | grep -qx "$ip"; then
+                    if ! grep -qx "$ip" <<< "$k8s_ips"; then
                         EXTERNAL_INFRA_NODES+=("${name}"$'\t'"${ip}"$'\t'"${role}")
                     fi
                 done
@@ -1759,13 +1758,13 @@ _collect_external_infra_nodes() {
     local host role
     for ip in $all_ext_ips; do
         # Проверяем, что IP не принадлежит нодам K8s и не является Pod IP внутри кластера
-        if ! echo "$k8s_ips" | grep -qx "$ip" && ! echo "$all_pod_ips" | grep -qx "$ip"; then
+        if ! grep -qx "$ip" <<< "$k8s_ips" && ! grep -qx "$ip" <<< "$all_pod_ips"; then
             # Проверяем, нет ли уже в списке
-            if ! printf '%s\n' "${EXTERNAL_INFRA_NODES[@]}" | grep -q "$ip"; then
+            if ! grep -q "$ip" <<< "$(printf '%s\n' "${EXTERNAL_INFRA_NODES[@]}")"; then
                 host=$(getent hosts "$ip" 2>/dev/null | awk '{print $2}' | head -1)
                 [[ -z "$host" ]] && host="<unknown>"
-                if echo "$pg_ips" | grep -qx "$ip"; then role="PostgreSQL";
-                elif echo "$ch_ips" | grep -qx "$ip"; then role="ClickHouse";
+                if grep -qx "$ip" <<< "$pg_ips"; then role="PostgreSQL";
+                elif grep -qx "$ip" <<< "$ch_ips"; then role="ClickHouse";
                 else role="External Service"; fi
                 EXTERNAL_INFRA_NODES+=("${host}"$'\t'"${ip}"$'\t'"${role}")
             fi
@@ -2425,7 +2424,7 @@ _pods_crashloop() {
         if (( n >= 2 )); then
             printf '    %s✖ %s: %s pods CrashLoopBackOff%s\n' "$RED" "$key" "$n" "$NC"
             [[ -n "${_group_msg[$key]:-}" ]] && printf '      reason="%s"\n' "${_group_msg[$key]}"
-            if printf '%s' "${_group_msg[$key]:-}" | grep -qiE 'bind: address already in use'; then
+            if grep -qiE 'bind: address already in use' <<< "${_group_msg[$key]:-}"; then
                 local port
                 port=$(printf '%s\n' "${_group_msg[$key]}" | grep -oE 'listen (tcp|tcp6) [^ ]*:([0-9]+)' | grep -oE '[0-9]+$' | head -1)
                 printf '      %s💡%s host-port conflict на всех узлах — НЕ проблема одного пода.\n' "$CYN" "$NC"
@@ -3333,7 +3332,7 @@ check_logs() {
                         fi
 
                         # Детектор TTL-бага ClickHouse
-                        if printf '%s\n' "$cleaned" | grep -q 'failed at position 24'; then
+                        if grep -q 'failed at position 24' <<< "$cleaned"; then
                             touch "$tmp_dir/ttl_bug.flag"
                         fi
 
@@ -3347,20 +3346,20 @@ check_logs() {
                         # --- Специфичные подсказки для NATS ---
                         if [[ "$pod" == *"nats"* ]] || [[ "$ctr" == *"nats"* ]]; then
                             # Детектор Leafnode Stale Connection
-                            if printf '%s\n' "$cleaned" | grep -qiE 'stale connection|slow consumer|write deadline|leafnode connection closed'; then
+                            if grep -qiE 'stale connection|slow consumer|write deadline|leafnode connection closed' <<< "$cleaned"; then
                                 touch "$tmp_dir/nats_leafnode_bug.flag"
                             fi
-                            if printf '%s\n' "$cleaned" | grep -qi "took too long"; then
+                            if grep -qi "took too long" <<< "$cleaned"; then
                                 echo "  ${CYN}ℹ${NC} Hint: 'took too long' detected. Check CPU throttling, Disk IO, or increase probe timeout." >> "$tmp_dir/$pod.log"
                             fi
-                            if printf '%s\n' "$cleaned" | grep -qi "max_payload exceeded"; then
+                            if grep -qi "max_payload exceeded" <<< "$cleaned"; then
                                 echo "  ${CYN}ℹ${NC} Hint: 'max_payload exceeded'. Message too large. Increase max_payload in NATS config." >> "$tmp_dir/$pod.log"
                             fi
-                            if printf '%s\n' "$cleaned" | grep -qi "maximum bytes exceeded"; then
+                            if grep -qi "maximum bytes exceeded" <<< "$cleaned"; then
                                 echo "  ${CYN}ℹ${NC} Hint: 'maximum bytes exceeded'. Stream limit reached. Check stream limits or purge." >> "$tmp_dir/$pod.log"
                             fi
                         fi
-                        if printf '%s\n' "$cleaned" | grep -qi "bind: address already in use"; then
+                        if grep -qi "bind: address already in use" <<< "$cleaned"; then
                             local bind_port
                             bind_port=$(printf '%s\n' "$cleaned" \
                                 | grep -oE 'listen (tcp|tcp6) [^ ]*:([0-9]+)' \
@@ -3374,12 +3373,12 @@ check_logs() {
                             } >> "$tmp_dir/$pod.log"
                         fi
                         if [[ "$ctr" == *"reloader"* ]]; then
-                            if printf '%s\n' "$cleaned" | grep -qi "too many open files"; then
+                            if grep -qi "too many open files" <<< "$cleaned"; then
                                 echo "  ${CYN}ℹ${NC} Hint: 'too many open files' in reloader. Check node sysctl fs.inotify.max_user_instances." >> "$tmp_dir/$pod.log"
                             fi
                         fi
                         if [[ "$pod" == *"vector"* || "$ctr" == *"vector"* ]]; then
-                            if printf '%s\n' "$cleaned" | grep -qiE 'bad request|too large|structured metadata|limit'; then
+                            if grep -qiE 'bad request|too large|structured metadata|limit' <<< "$cleaned"; then
                                 echo "  ${CYN}ℹ${NC} Hint: Vector errors + 'Bad Request/Too Large' often mean log metadata exceeds Loki's max_structured_metadata_size (default 64k)." >> "$tmp_dir/$pod.log"
                                 echo "  ${CYN}ℹ${NC}        Action: Increase 'max_structured_metadata_size' in Loki config (e.g., to 256k) or trim metadata in Vector VRL." >> "$tmp_dir/$pod.log"
                             fi
@@ -4494,8 +4493,8 @@ check_nats_leafnodes() {
     bridge_cfg=$(printf '%s' "$cm_json" | jq -r '.items[] | select(.metadata.name == "nats-bridge-config") | .data["nats.conf"] // empty' 2>/dev/null || true)
     if [[ -n "$bridge_cfg" ]]; then
         local has_main=0 has_space=0
-        printf '%s' "$bridge_cfg" | grep -q 'nats-main' && has_main=1
-        printf '%s' "$bridge_cfg" | grep -q 'nats-space' && has_space=1
+        grep -q 'nats-main' <<< "$bridge_cfg" && has_main=1
+        grep -q 'nats-space' <<< "$bridge_cfg" && has_space=1
         if (( ! has_main )); then
             err "nats-bridge-config: no remote to nats-main"
             summary_add 0 "nats-bridge not connected to nats-main (leafnode remote missing)"
@@ -4642,7 +4641,7 @@ check_nats_jetstream() {
                 _s_mb=$(_size_to_mb "$_s_size")
                 if (( _s_msgs > NATS_STREAM_MAX_MSGS || _s_mb > NATS_STREAM_MAX_MB )); then
                     st_found=1
-                    if ! printf '%s\n' "$_top5_names" | grep -qxF "$_s_name"; then
+                    if ! grep -qxF "$_s_name" <<< "$_top5_names"; then
                         _OVERFLOW_DETAILS+="${srv}/${_s_name}(${_s_size}) "
                         _extra_out+="      $(_truncate_name "$_s_name" 40) msgs=${_s_msgs} size=${_s_size}"$'\n'
                     fi
@@ -4790,7 +4789,7 @@ check_nats_jetstream() {
         local critical_streams="${NATS_CRITICAL_STREAMS:-r-space-telemetry}"
         local stream_exists=0 _cs
         for _cs in $critical_streams; do
-            if printf '%s' "$streams_out" | grep -q "^${_cs}"$'\t'; then
+            if grep -q "^${_cs}"$'\t' <<< "$streams_out"; then
                 stream_exists=1; break
             fi
         done
@@ -4832,7 +4831,7 @@ check_nats_jetstream() {
         local missing_found=0
         for _s in "${MISSING_NATS_STREAMS[@]}"; do
             [[ -z "$_s" ]] && continue
-            if ! printf '%s\n' "$all_stream_names" | grep -qxF "$_s"; then
+            if ! grep -qxF "$_s" <<< "$all_stream_names"; then
                 printf '  %s✖ stream "%s" — referenced in pod logs, but not present in NATS%s\n' "$RED" "$_s" "$NC"
                 missing_found=$(( missing_found + 1 ))
             fi
