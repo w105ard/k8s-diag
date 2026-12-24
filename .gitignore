@@ -1,0 +1,24 @@
+# Secrets & credentials
+.env
+kubeconfig*
+id_rsa*
+*.pem
+*.key
+
+# Logs & reports
+*.log
+
+# Editor artifacts
+*.swp
+*.swo
+*~
+.vscode/
+.idea/
+
+# OS artifacts
+.DS_Store
+Thumbs.db
+
+# Temp files
+tmp/
+*.tmp
